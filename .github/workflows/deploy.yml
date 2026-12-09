@@ -1,0 +1,54 @@
+# 평일 오후 3시 30분(한국 시간)마다 공공데이터를 새로 받아 GitHub Pages에 배포합니다.
+# 필요한 설정
+#   1) Settings → Secrets and variables → Actions → New repository secret
+#      이름: DATA_GO_KR_KEY / 값: 공공데이터포털 일반 인증키
+#   2) Settings → Pages → Build and deployment → Source: GitHub Actions
+name: 데이터 갱신 및 배포
+
+on:
+  schedule:
+    - cron: '30 6 * * 1-5'   # UTC 06:30 = 한국 시간 15:30, 월~금
+  workflow_dispatch:          # Actions 탭에서 수동 실행
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 공공데이터 받기
+        shell: pwsh
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: |
+          if (-not $env:DATA_GO_KR_KEY) { throw 'DATA_GO_KR_KEY 비밀값이 설정되지 않았습니다.' }
+          Set-Content -Path api-key.txt -Value $env:DATA_GO_KR_KEY -NoNewline
+          try { ./update-data.ps1 -Source public } finally { Remove-Item api-key.txt -Force }
+
+      - name: 사이트 파일 모으기
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path _site | Out-Null
+          Copy-Item index.html _site/
+          Copy-Item data _site/data -Recurse
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
