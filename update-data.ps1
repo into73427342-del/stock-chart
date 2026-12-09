@@ -39,15 +39,21 @@ $apiKey = $null
 function Invoke-PublicApi([hashtable]$params) {
     $q = "serviceKey=$apiKey&resultType=json"
     foreach ($k in $params.Keys) { $q += "&$k=$([Uri]::EscapeDataString([string]$params[$k]))" }
-    try {
-        $res = Invoke-WebRequest -Uri "$apiUrl`?$q" -UseBasicParsing -TimeoutSec 60
-    } catch {
-        $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-        if ($code -eq 400 -or $code -eq 401 -or $code -eq 403) {
-            throw "API 키가 거부되었습니다 (HTTP $code). api-key.txt의 키가 맞는지, 활용신청이 승인됐는지 확인해 주세요. 발급 직후에는 반영까지 1~2시간 걸릴 수 있습니다."
+    # 응답이 늦거나 서버 오류가 나면 짧게 기다렸다가 최대 3번 시도
+    $res = $null
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            $res = Invoke-WebRequest -Uri "$apiUrl`?$q" -UseBasicParsing -TimeoutSec 20
+            break
+        } catch {
+            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+            if ($code -eq 400 -or $code -eq 401 -or $code -eq 403) {
+                throw "API 키가 거부되었습니다 (HTTP $code). api-key.txt의 키가 맞는지, 활용신청이 승인됐는지 확인해 주세요. 발급 직후에는 반영까지 1~2시간 걸릴 수 있습니다."
+            }
+            if ($code -eq 429) { throw "오늘 API 호출 한도를 넘었습니다. 내일 다시 실행해 주세요." }
+            if ($try -eq 3) { throw }
+            Start-Sleep -Seconds (2 * $try)
         }
-        if ($code -eq 429) { throw "오늘 API 호출 한도를 넘었습니다. 내일 다시 실행해 주세요." }
-        throw
     }
     $text = [Text.Encoding]::UTF8.GetString($res.RawContentStream.ToArray())
     if ($text.TrimStart().StartsWith('<')) {
